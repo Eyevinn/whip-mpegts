@@ -177,6 +177,9 @@ Pipeline::Pipeline(http::WhipClient& whipClient, const Config& config) : whipCli
         G_CALLBACK(onNegotiationNeededCallback),
         this);
     g_signal_connect(elements_[ElementLabel::WEBRTC_BIN], "on-ice-candidate", G_CALLBACK(onIceCandidateCallback), this);
+    // A sendonly offer does not stop an SFU from forwarding other participants' media to us (issue #68).
+    // Drop anything that arrives on a webrtcbin src pad instead of letting it stop the pipeline.
+    g_signal_connect(elements_[ElementLabel::WEBRTC_BIN], "pad-added", G_CALLBACK(webRtcPadAddedCallback), this);
 
     // Wire the GCC bandwidth estimator into the send-side webrtcbin (issue #44). webrtcbin asks
     // the application for an aux sender per send transport via "request-aux-sender"; we hand back
@@ -685,6 +688,32 @@ void Pipeline::onNegotiationNeeded()
     g_signal_emit_by_name(elements_[ElementLabel::WEBRTC_BIN], "create-offer", nullptr, promise);
 }
 
+void Pipeline::onWebRtcPadAdded(GstPad* newPad)
+{
+    if (GST_PAD_DIRECTION(newPad) != GST_PAD_SRC || gst_pad_is_linked(newPad))
+    {
+        return;
+    }
+
+    GstElement* sink = gst_element_factory_make("fakesink", nullptr);
+    if (sink == nullptr)
+    {
+        Logger::log("Unable to make fakesink for an incoming webrtcbin pad - incoming media will stop the pipeline");
+        return;
+    }
+    g_object_set(sink, "sync", FALSE, "async", FALSE, nullptr);
+    gst_bin_add(GST_BIN(pipeline_), sink);
+
+    utils::ScopedGLibObject sinkPad(gst_element_get_static_pad(sink, "sink"));
+    const auto result = gst_pad_link(newPad, sinkPad.get());
+    gst_element_sync_state_with_parent(sink);
+
+    utils::ScopedGLibMem padName(gst_pad_get_name(newPad));
+    Logger::log("Discarding media received on webrtcbin pad %s (%s)",
+        padName.get(),
+        result == GST_PAD_LINK_OK ? "linked to fakesink" : "link FAILED");
+}
+
 void Pipeline::onOfferCreated(GstPromise* promise)
 {
     Logger::log("onOfferCreated");
@@ -879,6 +908,12 @@ void Pipeline::demuxPadAddedCallback(GstElement* /*src*/, GstPad* newPad, gpoint
 {
     auto impl = reinterpret_cast<Pipeline*>(userData);
     impl->onDemuxPadAdded(newPad);
+}
+
+void Pipeline::webRtcPadAddedCallback(GstElement* /*webRtcBin*/, GstPad* newPad, gpointer userData)
+{
+    auto pipelineImpl = reinterpret_cast<Pipeline*>(userData);
+    pipelineImpl->onWebRtcPadAdded(newPad);
 }
 
 void Pipeline::demuxNoMorePadsCallback(GstElement* /*src*/, gpointer userData)
