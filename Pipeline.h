@@ -29,6 +29,7 @@ public:
     void onDemuxNoMorePads();
     void onOfferCreated(GstPromise* promise);
     void onNegotiationNeeded();
+    void onWebRtcPadAdded(GstPad* newPad);
     void onIceCandidate(guint mLineIndex, gchar* candidate);
 
     static gboolean pipelineBusWatch(GstBus* /*bus*/, GstMessage* message, gpointer userData);
@@ -36,6 +37,7 @@ public:
     static void demuxNoMorePadsCallback(GstElement* /*src*/, gpointer userData);
     static void onOfferCreatedCallback(GstPromise* promise, gpointer userData);
     static void onNegotiationNeededCallback(GstElement* /*webRtcBin*/, gpointer userData);
+    static void webRtcPadAddedCallback(GstElement* /*webRtcBin*/, GstPad* newPad, gpointer userData);
     static void onIceCandidateCallback(GstElement* /*webrtc*/, guint mLineIndex, gchar* candidate, gpointer userData);
     static gboolean signalHandlerCallback(gpointer userData);
 
